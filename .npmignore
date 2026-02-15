@@ -1,0 +1,17 @@
+# Tests and source maps
+test/
+src/tests/
+
+# Environment and logs
+.env
+*.log
+
+# Coverage reports
+coverage/
+.nyc_output/
+
+# Editor
+.vscode/
+
+# GitHub
+.github/

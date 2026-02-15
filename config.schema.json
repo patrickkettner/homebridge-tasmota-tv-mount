@@ -1,0 +1,40 @@
+{
+  "pluginAlias": "TasmotaTVMount",
+  "pluginType": "accessory",
+  "singular": true,
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Accessory Name",
+        "type": "string",
+        "required": true,
+        "default": "TV Mount"
+      },
+      "ip": {
+        "title": "Tasmota IP Address",
+        "type": "string",
+        "required": true,
+        "default": "192.168.1.something",
+        "format": "ipv4"
+      },
+      "timeout": {
+        "title": "HTTP Request Timeout (ms)",
+        "type": "integer",
+        "required": true,
+        "default": 5000,
+        "minimum": 1000,
+        "maximum": 30000
+      },
+      "travelDuration": {
+        "title": "Travel Duration (seconds)",
+        "type": "integer",
+        "required": true,
+        "default": 54,
+        "description": "Seconds it takes for the mount to fully open/close.",
+        "minimum": 1,
+        "maximum": 120
+      }
+    }
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "homebridge-tasmota-tv-mount",
+  "displayName": "Tasmota TV Mount",
+  "version": "1.0.0",
+  "description": "Homebridge plugin that exposes a Tasmota-controlled motorized TV mount as a Window Covering accessory",
+  "main": "src/index.js",
+  "keywords": [
+    "homebridge-plugin",
+    "homebridge",
+    "tasmota",
+    "tv",
+    "mount"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "homebridge": ">=1.6.0"
+  },
+  "scripts": {
+    "test": "cross-env NODE_ENV=test mocha --exit test/**/*.test.js",
+    "coverage": "cross-env NODE_ENV=test c8 --all --reporter=text --reporter=html mocha --exit test/**/*.test.js"
+  },
+  "files": [
+    "src",
+    "config.schema.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "author": "Antigravity",
+  "license": "ISC",
+  "dependencies": {},
+  "devDependencies": {
+    "c8": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "homebridge": "^1.8.0",
+    "mocha": "^10.4.0",
+    "sinon": "^17.0.1"
+  }
+}
