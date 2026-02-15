@@ -34,6 +34,13 @@
         "description": "Seconds it takes for the mount to fully open/close.",
         "minimum": 1,
         "maximum": 120
+      },
+      "binaryMode": {
+        "title": "Binary Mode (Immediate UI Snapping)",
+        "type": "boolean",
+        "required": false,
+        "default": false,
+        "description": "If enabled, the slider will snap immediately to 0% or 100% and skip the travel simulation."
       }
     }
   }

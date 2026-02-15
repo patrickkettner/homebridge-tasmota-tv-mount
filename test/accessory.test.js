@@ -284,6 +284,66 @@ describe('TasmotaTVMount Accessory', () => {
     });
   });
 
+  describe('Binary Mode (binaryMode = true)', () => {
+    beforeEach(() => {
+      plugin = createPlugin({ ip: '1.2.3.4', binaryMode: true });
+
+      httpStub.callsFake((opts, cb) => {
+        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"POWER":"ON"}'); if (e === 'end') h(); } });
+        return { on: sinon.stub(), end: sinon.stub() };
+      });
+    });
+
+    it('should snap instantly when target is set to open (>50)', async () => {
+      plugin.currentPosition = 0;
+      await plugin.handleTargetPositionSet(100);
+
+      // Verify the states instantly jumped to 100 and STOPPED without hitting clock.tick
+      assert.strictEqual(plugin.targetPosition, 100);
+      assert.strictEqual(plugin.currentPosition, 100);
+      assert.strictEqual(plugin.positionState, 2); // STOPPED
+
+      // Verify characteristics updated correctly
+      assert.ok(mockService.updateCharacteristic.calledWith('CurrentPosition', 100));
+      assert.ok(mockService.updateCharacteristic.calledWith(mockCharacteristic.PositionState, 2));
+    });
+
+    it('should snap instantly when target is set to close (<50)', async () => {
+      plugin.currentPosition = 100;
+      plugin.targetPosition = 100;
+
+      httpStub.callsFake((opts, cb) => {
+        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"POWER":"OFF"}'); if (e === 'end') h(); } });
+        return { on: sinon.stub(), end: sinon.stub() };
+      });
+
+      await plugin.handleTargetPositionSet(0);
+
+      assert.strictEqual(plugin.targetPosition, 0);
+      assert.strictEqual(plugin.currentPosition, 0);
+      assert.strictEqual(plugin.positionState, 2); // STOPPED
+    });
+
+    it('should instantly stop any active simulation timers if toggled while moving', async () => {
+      // Setup a normal plugin to simulate an active timer
+      let activePlugin = createPlugin({ ip: '1.2.3.4', binaryMode: false, travelDuration: 10 });
+      // We manually add a dummy interval timer as if it was already moving 
+      activePlugin.movementTimer = setInterval(() => { }, 10000);
+
+      // Now mutate state to act like binary mode fired on a subsequent command
+      activePlugin.binaryMode = true;
+      activePlugin.currentPosition = 0;
+
+      await activePlugin.handleTargetPositionSet(100);
+
+      // The old movement timer should naturally be cleared!
+      assert.strictEqual(activePlugin.movementTimer, null);
+      assert.strictEqual(activePlugin.currentPosition, 100);
+    });
+  });
+
+
+
   describe('API Retry Logic', () => {
     beforeEach(() => {
       plugin = createPlugin();

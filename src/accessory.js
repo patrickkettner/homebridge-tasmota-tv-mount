@@ -10,6 +10,7 @@ class TasmotaTVMount {
     this.ip = config.ip;
     this.timeout = config.timeout || 5000;
     this.travelDuration = (config.travelDuration || 54) * 1000; // ms
+    this.binaryMode = config.binaryMode || false;
 
     if (!this.ip) {
       this.log.error('Missing configuration: ip');
@@ -118,6 +119,23 @@ class TasmotaTVMount {
     }
 
     this.targetPosition = desiredTarget;
+
+    if (this.binaryMode) {
+      // In binary mode, we skip simulation and snap the UI instantly
+      if (this.movementTimer) {
+        clearInterval(this.movementTimer);
+        this.movementTimer = null;
+      }
+      this.currentPosition = this.targetPosition;
+      this.positionState = this.Characteristic.PositionState.STOPPED;
+
+      this.service.updateCharacteristic(this.Characteristic.CurrentPosition, this.currentPosition);
+      this.service.updateCharacteristic(this.Characteristic.PositionState, this.positionState);
+      this.service.updateCharacteristic(this.Characteristic.TargetPosition, this.targetPosition);
+      this.log.debug(`Binary Mode: Target set to ${desiredTarget}, snapping completed immediately.`);
+      return;
+    }
+
     this.startPosition = this.currentPosition;
     this.movementStartTime = Date.now();
 

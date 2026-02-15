@@ -47,5 +47,6 @@ Alternatively, you can manually configure the accessory in your `config.json`:
 ### Configuration Options
 - \`name\` (string): The name of the accessory as it appears in the Home app.
 - \`ip\` (string) **Required**: The static IP address of the Tasmota device (e.g., \`192.168.1.150\`).
-- \`travelDuration\` (integer): The time it takes in seconds for the mount to travel fully from 0% to 100%. Defaults to 54 seconds.
+- \`binaryMode\` (boolean): If set to `true`, the mount will behave as a binary accessory. Interacting with the slider will immediately snap the position to 100% (Open/Down) or 0% (Closed/Up) and the travel simulation will be bypassed. Defaults to `false`.
+- \`travelDuration\` (integer): The time it takes in seconds for the mount to travel fully from 0% to 100%. Defaults to 54 seconds. This is bypassed if `binaryMode` is true.
 - \`timeout\` (integer): Number of milliseconds to wait for the HTTP request to connect. Defaults to 5000ms.
