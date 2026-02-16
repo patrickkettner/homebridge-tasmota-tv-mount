@@ -312,6 +312,42 @@ describe('TasmotaTVMount Accessory', () => {
       assert.strictEqual(httpStub.callCount, 3); // 1 open, 2 close
     });
 
+    it('should respect custom tuyaSendDelay parameter during TuyaSend interrupt', async () => {
+      plugin = createPlugin({ ip: '1.2.3.4', openCommand: 'TuyaSend4 101,1', closeCommand: 'TuyaSend4 101,0', travelDuration: 2, tuyaSendDelay: 500 });
+      plugin.currentPosition = 0;
+      plugin.targetPosition = 0;
+
+      // Start Opening
+      httpStub.onCall(0).callsFake((opts, cb) => {
+        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"TuyaSend":"Done"}'); if (e === 'end') h(); } });
+        return { on: sinon.stub(), end: sinon.stub() };
+      });
+      await plugin.handleTargetPositionSet(100);
+
+      // Trigger Close mid-flight
+      httpStub.onCall(1).callsFake((opts, cb) => {
+        assert.ok(opts.path.includes('TuyaSend4%20101,0'));
+        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"TuyaSend":"Done"}'); if (e === 'end') h(); } });
+        return { on: sinon.stub(), end: sinon.stub() };
+      });
+      httpStub.onCall(2).callsFake((opts, cb) => {
+        assert.ok(opts.path.includes('TuyaSend4%20101,0'));
+        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"TuyaSend":"Done"}'); if (e === 'end') h(); } });
+        return { on: sinon.stub(), end: sinon.stub() };
+      });
+
+      const setPromise = plugin.handleTargetPositionSet(0);
+
+      // Advance by 200ms (the default, which should now NOT be enough)
+      await clock.tickAsync(250);
+      assert.strictEqual(httpStub.callCount, 2); // 1 open, 1 close. 2nd close pending
+
+      // Advance remaining 250ms+ to cross 500ms
+      await clock.tickAsync(300);
+      await setPromise;
+      assert.strictEqual(httpStub.callCount, 3);
+    });
+
     it('should throw HapStatusError if API fails', async () => {
       httpStub.callsFake((opts, cb) => {
         return {

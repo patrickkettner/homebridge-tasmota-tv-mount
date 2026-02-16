@@ -69,6 +69,15 @@
         "required": false,
         "default": 5,
         "description": "The value of the tuyaHomeKey that represents the fully closed (home) state."
+      },
+      "tuyaSendDelay": {
+        "title": "TuyaSend Interrupt Delay (ms)",
+        "type": "integer",
+        "required": false,
+        "default": 200,
+        "description": "Milliseconds to wait between commands when interrupting a moving Tuya motor.",
+        "minimum": 0,
+        "maximum": 5000
       }
     }
   }

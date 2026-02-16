@@ -15,6 +15,7 @@ class TasmotaTVMount {
     this.closeCommand = config.closeCommand || 'Power OFF';
     this.tuyaHomeKey = config.tuyaHomeKey || 'DpType4Id101';
     this.tuyaHomeValue = config.tuyaHomeValue !== undefined ? config.tuyaHomeValue : 5;
+    this.tuyaSendDelay = config.tuyaSendDelay !== undefined ? config.tuyaSendDelay : 200;
 
     if (!this.ip) {
       this.log.error('Missing configuration: ip');
@@ -120,12 +121,13 @@ class TasmotaTVMount {
     const isCurrentlyMoving = this.positionState !== this.Characteristic.PositionState.STOPPED || this.movementTimer != null;
 
     try {
+      // By awaiting _callApi, we ensure the HTTP roundtrip is fully complete
+      // and Tasmota has acknowledged the first command before we begin our delay timer.
+      await this._callApi(`/cm?cmnd=${encodedCommand}`);
+
       if (isTuyaSend && isCurrentlyMoving && !this.binaryMode) {
         // Double-fire TuyaSend commands during active travel: first to stop, second to engage new direction
-        await this._callApi(`/cm?cmnd=${encodedCommand}`);
-        await new Promise(resolve => setTimeout(resolve, 200));
-        await this._callApi(`/cm?cmnd=${encodedCommand}`);
-      } else {
+        await new Promise(resolve => setTimeout(resolve, this.tuyaSendDelay));
         await this._callApi(`/cm?cmnd=${encodedCommand}`);
       }
     } catch (err) {
