@@ -1,24 +1,23 @@
 # homebridge-tasmota-tv-mount
 
-A custom Homebridge plugin that exposes a Tasmota-controlled motorized TV mount as a **Window Covering** accessory in HomeKit.
+Homebridge plugin that exposes a motorized TV mount running on Tasmota as a HomeKit Window Covering accessory.
 
-This plugin is specifically designed to interface cleanly with the Tasmota HTTP API for single-relay motor controllers, allowing seamless integration with iOS devices and Siri without requiring an MQTT broker.
+Designed specifically for Tasmota HTTP APIs controlling single-relay motor boards, eliminating the need for an MQTT broker.
 
 ## How it works
 
-The motorized mount itself operates purely on a binary on/off relay from Tasmota which spins the motor up or down. Because the physical hardware natively lacks position feedback (i.e. it only knows when it hits physical end-stops), this plugin leverages a **Time-Based Position Simulation**.
+The physical mount operates on a binary on/off relay without native position feedback. To solve this, the plugin uses **time-based position simulation**.
 
-### Position Simulation Details
-- The plugin issues `Power ON` to move the mount down (open = 100%) and `Power OFF` to move the mount up (closed = 0%).
-- While the mount is traveling, the plugin calculates its estimated current position based on the configured `travelDuration` and streams this live progress to HomeKit.
-- If you interrupt the mount while traveling (e.g. telling it to close while it's halfway open), the plugin accurately recalculates the remaining travel time from its simulated position.
+- Issues `Power ON` to move down (100% open) and `Power OFF` to move up (0% closed).
+- Tracks realtime position by calculating elapsed time against the configured `travelDuration`.
+- Safely handles mid-travel interruptions by recalculating the trajectory dynamically.
 
-> [!WARNING]
-> Because Tasmota motor relays often provide hardware confirmation only in one direction, the plugin handles position tracking with a hybrid approach:
-- **Timer-based closing for `Down`/Target=100**: Calculates the position linearly using HomeKit intervals based on your `travelDuration`.
-- **Hardware-verified opening for `Up`/Target=0**: The plugin periodically polls `Status 10`. When the physical limit switch is hit (measured by `tuyaHomeKey` matching `tuyaHomeValue`), the plugin instantly stops the timer and snaps the target and current position to `0`.
+### Interruption & Hardware Sync
+Since standard Tasmota setups only provide hardware end-stop limits in one direction (usually fully closed):
+- **Closing (Target 100)**: Position is calculated entirely by the timer.
+- **Opening (Target 0)**: The plugin polls `Status 10` during travel. When the physical limit switch triggers (matching `tuyaHomeKey` and `tuyaHomeValue`), the plugin instantly halts the timer and snaps HomeKit state to `0`.
 
-If the state goes completely out of sync, driving the mount fully to `0%` (Up) forces a hardware calibration lock that aligns HomeKit with truth.
+If coordinates desync due to manual button presses, simply command the mount fully to `0%` to reset its internal calibration.
 
 ## Installation
 
@@ -30,9 +29,7 @@ npm install -g homebridge-tasmota-tv-mount
 
 ## Configuration
 
-This plugin supports Homebridge Config UI X for easy setup.
-
-Alternatively, you can manually configure the accessory in your `config.json`:
+Use Homebridge Config UI X for GUI setup, or manually append to your `config.json`:
 
 ```json
 {
@@ -51,21 +48,20 @@ Alternatively, you can manually configure the accessory in your `config.json`:
 ```
 
 ### Configuration Options
-- `name` (string): The name of the accessory as it appears in the Home app.
-- `ip` (string) **Required**: The static IP address of the Tasmota device (e.g., `192.168.1.150`).
-- `binaryMode` (boolean): If set to `true`, the mount will appear as a standard Window Covering but instantly snap between 0% and 100% on interaction, skipping the timer simulation. Provides immediate physical-toggle feedback in the Home app. Defaults to `false`.
-- `travelDuration` (integer): The time it takes in seconds for the mount to travel fully from 0% to 100%. Defaults to 57 seconds.
-- `timeout` (integer): Number of milliseconds to wait for the HTTP request to connect. Defaults to 5000ms.
-- `tuyaHomeKey` (string): The StatusSNS.TuyaSNS key used to determine if the mount is fully closed (home). Defaults to `DpType4Id101`.
-- `tuyaHomeValue` (integer): The value of the tuyaHomeKey that represents the fully closed (home) state. Defaults to `5`.
+- `name` (string): Accessory name in the Home app.
+- `ip` (string) **Required**: Exact Tasmota IP address (e.g., `192.168.1.150`).
+- `binaryMode` (boolean): If `true`, the UI instantly snaps between 0/100 instead of simulating analog travel. Useful for immediate tactile feedback. Defaults to `false`.
+- `travelDuration` (integer): Seconds required to travel from 0% to 100%. Defaults to `57`.
+- `timeout` (integer): Milliseconds to wait before an HTTP request fails. Defaults to `5000`.
+- `tuyaHomeKey` (string): The `StatusSNS.TuyaSNS` key polled to detect home/closed state. Defaults to `DpType4Id101`.
+- `tuyaHomeValue` (integer): The home/closed integer value expected for `tuyaHomeKey`. Defaults to `5`.
 
-### Advanced Commands
+### TuyaSend Integration & Interruption Safety
 
-If you are using direct `TuyaSend` integration rather than basic relays, configure the following:
+If driving the relay via `TuyaSend` instead of basic Power commands, configure:
 
-- `openCommand` (string): Defaults to `Power ON`. Tasmota console command to send when Opening (Down). E.g., `TuyaSend4 101,1`.
-- `closeCommand` (string): Defaults to `Power OFF`. Tasmota console command to send when Closing (Up). E.g., `TuyaSend4 101,0`.
+- `openCommand` (string): e.g., `TuyaSend4 101,1`. Defaults to `Power ON`.
+- `closeCommand` (string): e.g., `TuyaSend4 101,0`. Defaults to `Power OFF`.
 
-> [!NOTE]
-> **Interruption Detection with TuyaSend**
-> Physical limitations with `TuyaSend` processing imply the motor must be *stopped* before changing direction mid-travel. If the plugin detects that you are using a `TuyaSend*` command and you reverse directions mid-flight, the plugin will automatically fire the command *twice*, internally pausing 200ms to allow the hardware "stop" command to register before re-engaging the new direction.
+Because Tuya MCU modules require the motor to be physically *stopped* before safely reversing direction, this plugin dynamically intercepts mid-travel `TuyaSend` reversals.
+If stopped mid-flight, it will automatically wrap the new vector in a Tasmota `Backlog <cmd>; <cmd>` string, piping a double-fire to the ESP chip to safely halt and then re-engage the chassis natively.

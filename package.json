@@ -1,7 +1,7 @@
 {
   "name": "homebridge-tasmota-tv-mount",
   "displayName": "Tasmota TV Mount",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "description": "Homebridge plugin that exposes a Tasmota-controlled motorized TV mount as a Window Covering accessory",
   "main": "src/index.js",
   "keywords": [

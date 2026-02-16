@@ -40,14 +40,14 @@
         "type": "string",
         "required": false,
         "default": "Power ON",
-        "description": "Tasmota console command to send when Opening (Down). e.g., 'TuyaSend4 101,1'."
+        "description": "Tasmota console command to send when Opening (Down). E.g. 'TuyaSend4 101,1'."
       },
       "closeCommand": {
         "title": "Close Command (Up)",
         "type": "string",
         "required": false,
         "default": "Power OFF",
-        "description": "Tasmota console command to send when Closing (Up). e.g., 'TuyaSend4 101,0'."
+        "description": "Tasmota console command to send when Closing (Up). E.g. 'TuyaSend4 101,0'."
       },
       "binaryMode": {
         "title": "Binary Mode (Immediate UI Snapping)",
@@ -69,15 +69,6 @@
         "required": false,
         "default": 5,
         "description": "The value of the tuyaHomeKey that represents the fully closed (home) state."
-      },
-      "tuyaSendDelay": {
-        "title": "TuyaSend Interrupt Delay (ms)",
-        "type": "integer",
-        "required": false,
-        "default": 200,
-        "description": "Milliseconds to wait between commands when interrupting a moving Tuya motor.",
-        "minimum": 0,
-        "maximum": 5000
       }
     }
   }

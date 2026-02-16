@@ -15,25 +15,22 @@ class TasmotaTVMount {
     this.closeCommand = config.closeCommand || 'Power OFF';
     this.tuyaHomeKey = config.tuyaHomeKey || 'DpType4Id101';
     this.tuyaHomeValue = config.tuyaHomeValue !== undefined ? config.tuyaHomeValue : 5;
-    this.tuyaSendDelay = config.tuyaSendDelay !== undefined ? config.tuyaSendDelay : 200;
 
     if (!this.ip) {
       this.log.error('Missing configuration: ip');
     }
 
-    // State bindings
     this.Service = this.api.hap.Service;
     this.Characteristic = this.api.hap.Characteristic;
 
-    // 0 = decreasing (closing), 1 = increasing (opening), 2 = stopped
+    // 0 = decreasing, 1 = increasing, 2 = stopped
     this.positionState = this.Characteristic.PositionState.STOPPED;
-    this.currentPosition = 0; // 0 = closed (up), 100 = open (down)
+    this.currentPosition = 0; // 0=closed, 100=open
     this.targetPosition = 0;
     this.movementTimer = null;
     this.movementStartTime = 0;
     this.startPosition = 0;
 
-    // Configure service
     this.service = new this.Service.WindowCovering(this.name);
 
     this.service.getCharacteristic(this.Characteristic.CurrentPosition)
@@ -46,13 +43,11 @@ class TasmotaTVMount {
     this.service.getCharacteristic(this.Characteristic.PositionState)
       .onGet(this.handlePositionStateGet.bind(this));
 
-    // Information service
     this.informationService = new this.Service.AccessoryInformation()
       .setCharacteristic(this.Characteristic.Manufacturer, 'Tasmota Custom')
       .setCharacteristic(this.Characteristic.Model, 'TV Mount (Relay)')
       .setCharacteristic(this.Characteristic.SerialNumber, 'ESP-12F-1');
 
-    // Run startup sync
     if (this.ip) {
       this.syncInitialState();
     }
@@ -62,18 +57,14 @@ class TasmotaTVMount {
     return [this.informationService, this.service];
   }
 
-  /**
-   * Syncs the initial position using Status 10 telemetry.
-   */
+  // Sync boot telemetry
   async syncInitialState() {
     try {
       const resp = await this._callApi('/cm?cmnd=Status%2010');
 
       if (resp && resp.StatusSNS && resp.StatusSNS.TuyaSNS && resp.StatusSNS.TuyaSNS[this.tuyaHomeKey] === this.tuyaHomeValue) {
-        // Hardware reports it is fully closed (home)
         this.currentPosition = 0;
       } else {
-        // Otherwise assume it is currently deployed / deployed partially
         this.currentPosition = 100;
       }
 
@@ -101,35 +92,29 @@ class TasmotaTVMount {
     return this.positionState;
   }
 
-  /**
-   * Maps UI target values to binary commands and begins traversal.
-   */
+  // Handle slider updates
   async handleTargetPositionSet(value) {
     if (!this.ip) throw new this.api.hap.HapStatusError(this.api.hap.HAPStatus.RESOURCE_DOES_NOT_EXIST);
 
-    // Map any target sliding value to 0 or 100
     const desiredTarget = value >= 50 ? 100 : 0;
 
-    // Check if we already are where we want to be
     if (this.targetPosition === desiredTarget && this.positionState === this.Characteristic.PositionState.STOPPED) {
       return;
     }
 
-    const command = desiredTarget === 100 ? this.openCommand : this.closeCommand;
-    const encodedCommand = encodeURI(command);
+    let command = desiredTarget === 100 ? this.openCommand : this.closeCommand;
     const isTuyaSend = command.toLowerCase().includes('tuyasend');
     const isCurrentlyMoving = this.positionState !== this.Characteristic.PositionState.STOPPED || this.movementTimer != null;
 
-    try {
-      // By awaiting _callApi, we ensure the HTTP roundtrip is fully complete
-      // and Tasmota has acknowledged the first command before we begin our delay timer.
-      await this._callApi(`/cm?cmnd=${encodedCommand}`);
+    if (isTuyaSend && isCurrentlyMoving && !this.binaryMode && !command.toLowerCase().startsWith('backlog')) {
+      // Dynamic Backlog wrapping for mid-travel TuyaSend interrupts
+      command = `Backlog ${command}; ${command}`;
+    }
 
-      if (isTuyaSend && isCurrentlyMoving && !this.binaryMode) {
-        // Double-fire TuyaSend commands during active travel: first to stop, second to engage new direction
-        await new Promise(resolve => setTimeout(resolve, this.tuyaSendDelay));
-        await this._callApi(`/cm?cmnd=${encodedCommand}`);
-      }
+    const encodedCommand = encodeURI(command);
+
+    try {
+      await this._callApi(`/cm?cmnd=${encodedCommand}`);
     } catch (err) {
       this.log.error(`API request failed: ${err.message}`);
       throw new this.api.hap.HapStatusError(this.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
@@ -165,9 +150,7 @@ class TasmotaTVMount {
     this._startMovementSimulation();
   }
 
-  /**
-   * Simulates position travel over time.
-   */
+  // Simulation loop
   _startMovementSimulation() {
     if (this.movementTimer) {
       clearInterval(this.movementTimer);
@@ -182,13 +165,12 @@ class TasmotaTVMount {
       const elapsed = Date.now() - startTime;
       pollCounter++;
 
-      // Every ~2 seconds (4th tick), poll Status 10 for hardware home verification
+      // Poll Status 10 every ~2s
       if (pollCounter % 4 === 0 && this.positionState === this.Characteristic.PositionState.DECREASING) {
         try {
           const statusResp = await this._callApi('/cm?cmnd=Status%2010');
           if (statusResp && statusResp.StatusSNS && statusResp.StatusSNS.TuyaSNS) {
             if (statusResp.StatusSNS.TuyaSNS[this.tuyaHomeKey] === this.tuyaHomeValue) {
-              // Hardware confirmed it reached fully up (Home)
               clearInterval(this.movementTimer);
               this.movementTimer = null;
               this.currentPosition = 0;
@@ -204,15 +186,12 @@ class TasmotaTVMount {
       }
 
       if (elapsed >= this.travelDuration) {
-        // We reached the destination
         clearInterval(this.movementTimer);
         this.movementTimer = null;
         this.currentPosition = this.targetPosition;
         this.positionState = this.Characteristic.PositionState.STOPPED;
       } else {
-        // Interpolate current position
         const progressRaw = elapsed / this.travelDuration; // 0.0 to 1.0
-        // constrain locally just in case setInterval hicups right at the edge
         const progress = Math.min(Math.max(progressRaw, 0), 1); 
 
         if (this.targetPosition > this.startPosition) { // opening
@@ -227,9 +206,7 @@ class TasmotaTVMount {
     }, 500); // UI poll at twice a second
   }
 
-  /**
-   * Internal HTTP API wrapper with a single retry.
-   */
+  // HTTP request wrapper with 1 retry
   async _callApi(path, retryCount = 0) {
     return new Promise((resolve, reject) => {
       const reqConfig = {

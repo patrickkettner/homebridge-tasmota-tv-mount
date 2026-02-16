@@ -176,8 +176,6 @@ describe('TasmotaTVMount Accessory', () => {
       assert.strictEqual(plugin.targetPosition, 100);
       assert.ok(mockService.updateCharacteristic.calledWith('CurrentPosition', 100));
     });
-
-    // Obsolete stateCommand tests removed
   });
 
   describe('Get Handlers', () => {
@@ -205,7 +203,7 @@ describe('TasmotaTVMount Accessory', () => {
 
     it('should do nothing if already at target position', async () => {
       plugin.targetPosition = 100;
-      plugin.positionState = 2; // STOPPED
+      plugin.positionState = 2;
 
       await plugin.handleTargetPositionSet(100);
       assert.ok(httpStub.notCalled);
@@ -221,7 +219,7 @@ describe('TasmotaTVMount Accessory', () => {
       await plugin.handleTargetPositionSet(50);
 
       assert.strictEqual(plugin.targetPosition, 100);
-      assert.strictEqual(plugin.positionState, 1); // INCREASING
+      assert.strictEqual(plugin.positionState, 1);
       assert.ok(mockService.updateCharacteristic.calledWith('TargetPosition', 100));
       assert.ok(mockService.updateCharacteristic.calledWith(mockCharacteristic.PositionState, 1));
     });
@@ -256,7 +254,7 @@ describe('TasmotaTVMount Accessory', () => {
 
       await plugin.handleTargetPositionSet(100);
 
-      // Advance so we can close
+      // Advance
       clock.tick(2500);
       assert.strictEqual(plugin.targetPosition, 100);
 
@@ -269,12 +267,12 @@ describe('TasmotaTVMount Accessory', () => {
 
       await plugin.handleTargetPositionSet(0);
 
-      // Advance so it closes
+      // Advance
       clock.tick(2500);
       assert.strictEqual(plugin.targetPosition, 0);
     });
 
-    it('should send TuyaSend commands twice with 200ms delay if interrupted mid-travel', async () => {
+    it('should dynamically wrap TuyaSend commands in Backlog if interrupted mid-travel', async () => {
       plugin = createPlugin({ ip: '1.2.3.4', openCommand: 'TuyaSend4 101,1', closeCommand: 'TuyaSend4 101,0', travelDuration: 2 });
       plugin.currentPosition = 0;
       plugin.targetPosition = 0;
@@ -287,65 +285,18 @@ describe('TasmotaTVMount Accessory', () => {
 
       await plugin.handleTargetPositionSet(100);
 
-      // We are now mid-travel. Clock has NOT ticked, but `movementTimer` is active and state is INCREASING
       assert.notStrictEqual(plugin.movementTimer, null);
-
-      // Trigger a Close mid-flight. TuyaSend should double-fire.
-      httpStub.onCall(1).callsFake((opts, cb) => {
-        assert.ok(opts.path.includes('TuyaSend4%20101,0'));
-        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"TuyaSend":"Done"}'); if (e === 'end') h(); } });
-        return { on: sinon.stub(), end: sinon.stub() };
-      });
-      httpStub.onCall(2).callsFake((opts, cb) => {
-        assert.ok(opts.path.includes('TuyaSend4%20101,0'));
-        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"TuyaSend":"Done"}'); if (e === 'end') h(); } });
-        return { on: sinon.stub(), end: sinon.stub() };
-      });
-
-      // Execute the interrupted handleTargetPositionSet concurrently with time ticking
-      const setPromise = plugin.handleTargetPositionSet(0);
-
-      // Let the 200ms delay internally resolve
-      await clock.tickAsync(250);
-      await setPromise;
-
-      assert.strictEqual(httpStub.callCount, 3); // 1 open, 2 close
-    });
-
-    it('should respect custom tuyaSendDelay parameter during TuyaSend interrupt', async () => {
-      plugin = createPlugin({ ip: '1.2.3.4', openCommand: 'TuyaSend4 101,1', closeCommand: 'TuyaSend4 101,0', travelDuration: 2, tuyaSendDelay: 500 });
-      plugin.currentPosition = 0;
-      plugin.targetPosition = 0;
-
-      // Start Opening
-      httpStub.onCall(0).callsFake((opts, cb) => {
-        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"TuyaSend":"Done"}'); if (e === 'end') h(); } });
-        return { on: sinon.stub(), end: sinon.stub() };
-      });
-      await plugin.handleTargetPositionSet(100);
 
       // Trigger Close mid-flight
       httpStub.onCall(1).callsFake((opts, cb) => {
-        assert.ok(opts.path.includes('TuyaSend4%20101,0'));
-        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"TuyaSend":"Done"}'); if (e === 'end') h(); } });
-        return { on: sinon.stub(), end: sinon.stub() };
-      });
-      httpStub.onCall(2).callsFake((opts, cb) => {
-        assert.ok(opts.path.includes('TuyaSend4%20101,0'));
-        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"TuyaSend":"Done"}'); if (e === 'end') h(); } });
+        assert.ok(opts.path.includes('Backlog%20TuyaSend4%20101,0;%20TuyaSend4%20101,0'));
+        cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"Backlog":"Done"}'); if (e === 'end') h(); } });
         return { on: sinon.stub(), end: sinon.stub() };
       });
 
-      const setPromise = plugin.handleTargetPositionSet(0);
+      await plugin.handleTargetPositionSet(0);
 
-      // Advance by 200ms (the default, which should now NOT be enough)
-      await clock.tickAsync(250);
-      assert.strictEqual(httpStub.callCount, 2); // 1 open, 1 close. 2nd close pending
-
-      // Advance remaining 250ms+ to cross 500ms
-      await clock.tickAsync(300);
-      await setPromise;
-      assert.strictEqual(httpStub.callCount, 3);
+      assert.strictEqual(httpStub.callCount, 2);
     });
 
     it('should throw HapStatusError if API fails', async () => {
@@ -362,15 +313,13 @@ describe('TasmotaTVMount Accessory', () => {
 
   describe('Status 10 Polling', () => {
     beforeEach(() => {
-      plugin = createPlugin({ ip: '1.2.3.4', travelDuration: 4 }); // 4 second travel
+      plugin = createPlugin({ ip: '1.2.3.4', travelDuration: 4 });
     });
 
     it('should query Status 10 every 2 seconds when closing and snap to 0 if default DpType4Id101 is 5', async () => {
-      // Start at 100, target 0
       plugin.currentPosition = 100;
       plugin.targetPosition = 100;
 
-      // Stub set target command
       httpStub.onCall(0).callsFake((opts, cb) => {
         cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"POWER":"OFF"}'); if (e === 'end') h(); } });
         return { on: sinon.stub(), end: sinon.stub() };
@@ -378,21 +327,20 @@ describe('TasmotaTVMount Accessory', () => {
 
       await plugin.handleTargetPositionSet(0);
 
-      // Advance 1.99 seconds (3 ticks), should not have fired Status 10 yet
+      // Advance 1999ms
       clock.tick(1999);
       assert.strictEqual(httpStub.callCount, 1);
 
-      // Now at 2.0 seconds (4th tick), it should query Status 10
+      // Advance to 2000ms
       httpStub.onCall(1).callsFake((opts, cb) => {
         assert.ok(opts.path.includes('Status%2010'));
         cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"StatusSNS":{"Time":"...","TuyaSNS":{"DpType4Id101":5}}}'); if (e === 'end') h(); } });
         return { on: sinon.stub(), end: sinon.stub() };
       });
 
-      // advance remainder to hit the poll
+      // Trigger poll
       await clock.tickAsync(10);
 
-      // Should have cleared the timer and snapped to 0 instantly!
       assert.strictEqual(plugin.movementTimer, null);
       assert.strictEqual(plugin.currentPosition, 0);
       assert.strictEqual(plugin.positionState, plugin.Characteristic.PositionState.STOPPED);
@@ -436,9 +384,9 @@ describe('TasmotaTVMount Accessory', () => {
 
       await plugin.handleTargetPositionSet(0);
 
-      // Make the status 10 drop a 500 error simulating dropped network
+      // 500 on Status 10
       httpStub.onCall(1).callsFake((opts, cb) => {
-        cb({ statusCode: 500, on: (e, h) => { if (e === 'end') h(); } }); // 500 triggers retry
+        cb({ statusCode: 500, on: (e, h) => { if (e === 'end') h(); } });
         return { on: sinon.stub(), end: sinon.stub() };
       });
       // The retry call
@@ -449,18 +397,17 @@ describe('TasmotaTVMount Accessory', () => {
 
       await clock.tickAsync(2000);
 
-      // It should still be moving because error was ignored
       assert.notStrictEqual(plugin.movementTimer, null);
       assert.strictEqual(plugin.targetPosition, 0);
 
-      // Let it finish its natural course to cleanup
+      // Finish travel
       await clock.tickAsync(2000);
     });
   });
 
   describe('Movement Simulation', () => {
     beforeEach(() => {
-      plugin = createPlugin({ ip: '1.2.3.4', travelDuration: 2 }); // 2 sec travel for fast tests
+      plugin = createPlugin({ ip: '1.2.3.4', travelDuration: 2 });
 
       httpStub.callsFake((opts, cb) => {
         cb({ statusCode: 200, on: (e, h) => { if (e === 'data') h('{"POWER":"ON"}'); if (e === 'end') h(); } });
@@ -472,11 +419,9 @@ describe('TasmotaTVMount Accessory', () => {
       plugin.currentPosition = 0;
       await plugin.handleTargetPositionSet(100);
 
-      // advance 1 second (halfway)
       await clock.tickAsync(1000);
       assert.strictEqual(plugin.currentPosition, 50);
 
-      // advance remainder
       await clock.tickAsync(1000);
       assert.strictEqual(plugin.currentPosition, 100);
       assert.strictEqual(plugin.positionState, 2); // STOPPED
@@ -488,11 +433,9 @@ describe('TasmotaTVMount Accessory', () => {
       plugin.targetPosition = 100;
       await plugin.handleTargetPositionSet(0);
 
-      // advance 1 second (halfway)
       await clock.tickAsync(1000);
       assert.strictEqual(plugin.currentPosition, 50);
 
-      // advance remainder
       await clock.tickAsync(1000);
       assert.strictEqual(plugin.currentPosition, 0);
       assert.strictEqual(plugin.positionState, 2); // STOPPED
@@ -506,15 +449,11 @@ describe('TasmotaTVMount Accessory', () => {
       await clock.tickAsync(1000);
       assert.strictEqual(plugin.currentPosition, 50);
 
-      // Suddenly request close!
       await plugin.handleTargetPositionSet(0);
 
-      // advance 1 second (halfway of the *NEW* trajectory spanning 2 seconds from 50)
       await clock.tickAsync(1000);
-      // It wants to go from 50 to 0 in 2 sec. So at 1sec, it should be 25
       assert.strictEqual(plugin.currentPosition, 25);
 
-      // advance remainder
       await clock.tickAsync(1000);
       assert.strictEqual(plugin.currentPosition, 0);
     });
@@ -534,12 +473,10 @@ describe('TasmotaTVMount Accessory', () => {
       plugin.currentPosition = 0;
       await plugin.handleTargetPositionSet(100);
 
-      // Verify the states instantly jumped to 100 and STOPPED without hitting clock.tick
       assert.strictEqual(plugin.targetPosition, 100);
       assert.strictEqual(plugin.currentPosition, 100);
-      assert.strictEqual(plugin.positionState, 2); // STOPPED
+      assert.strictEqual(plugin.positionState, 2); 
 
-      // Verify characteristics updated correctly
       assert.ok(mockService.updateCharacteristic.calledWith('CurrentPosition', 100));
       assert.ok(mockService.updateCharacteristic.calledWith(mockCharacteristic.PositionState, 2));
     });
@@ -557,7 +494,7 @@ describe('TasmotaTVMount Accessory', () => {
 
       assert.strictEqual(plugin.targetPosition, 0);
       assert.strictEqual(plugin.currentPosition, 0);
-      assert.strictEqual(plugin.positionState, 2); // STOPPED
+      assert.strictEqual(plugin.positionState, 2);
     });
 
     it('should instantly stop any active simulation timers if toggled while moving', async () => {
@@ -566,13 +503,11 @@ describe('TasmotaTVMount Accessory', () => {
       // We manually add a dummy interval timer as if it was already moving 
       activePlugin.movementTimer = setInterval(() => { }, 10000);
 
-      // Now mutate state to act like binary mode fired on a subsequent command
       activePlugin.binaryMode = true;
       activePlugin.currentPosition = 0;
 
       await activePlugin.handleTargetPositionSet(100);
 
-      // The old movement timer should naturally be cleared!
       assert.strictEqual(activePlugin.movementTimer, null);
       assert.strictEqual(activePlugin.currentPosition, 100);
     });
