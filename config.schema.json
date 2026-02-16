@@ -29,18 +29,46 @@
       "travelDuration": {
         "title": "Travel Duration (seconds)",
         "type": "integer",
-        "required": true,
-        "default": 54,
+        "required": false,
+        "default": 57,
         "description": "Seconds it takes for the mount to fully open/close.",
         "minimum": 1,
         "maximum": 120
+      },
+      "openCommand": {
+        "title": "Open Command (Down)",
+        "type": "string",
+        "required": false,
+        "default": "Power ON",
+        "description": "Tasmota console command to send when Opening (Down). e.g., 'TuyaSend4 101,1'."
+      },
+      "closeCommand": {
+        "title": "Close Command (Up)",
+        "type": "string",
+        "required": false,
+        "default": "Power OFF",
+        "description": "Tasmota console command to send when Closing (Up). e.g., 'TuyaSend4 101,0'."
       },
       "binaryMode": {
         "title": "Binary Mode (Immediate UI Snapping)",
         "type": "boolean",
         "required": false,
         "default": false,
-        "description": "If enabled, the slider will snap immediately to 0% or 100% and skip the travel simulation."
+        "description": "If true, the slider logic is bypassed and changes immediately snap to 100% or 0%."
+      },
+      "tuyaHomeKey": {
+        "title": "Hardware Home DP Key",
+        "type": "string",
+        "required": false,
+        "default": "DpType4Id101",
+        "description": "The StatusSNS.TuyaSNS key used to determine if the mount is fully closed (home)."
+      },
+      "tuyaHomeValue": {
+        "title": "Hardware Home DP Value",
+        "type": "integer",
+        "required": false,
+        "default": 5,
+        "description": "The value of the tuyaHomeKey that represents the fully closed (home) state."
       }
     }
   }

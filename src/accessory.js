@@ -9,8 +9,12 @@ class TasmotaTVMount {
     this.name = config.name || 'TV Mount';
     this.ip = config.ip;
     this.timeout = config.timeout || 5000;
-    this.travelDuration = (config.travelDuration || 54) * 1000; // ms
+    this.travelDuration = (config.travelDuration || 57) * 1000; // ms
     this.binaryMode = config.binaryMode || false;
+    this.openCommand = config.openCommand || 'Power ON';
+    this.closeCommand = config.closeCommand || 'Power OFF';
+    this.tuyaHomeKey = config.tuyaHomeKey || 'DpType4Id101';
+    this.tuyaHomeValue = config.tuyaHomeValue !== undefined ? config.tuyaHomeValue : 5;
 
     if (!this.ip) {
       this.log.error('Missing configuration: ip');
@@ -58,25 +62,27 @@ class TasmotaTVMount {
   }
 
   /**
-   * Retrieves the current Power state from Tasmota and initializes
-   * the plugin's internal position representation.
+   * Syncs the initial position using Status 10 telemetry.
    */
   async syncInitialState() {
     try {
-      const resp = await this._callApi('/cm?cmnd=Power');
-      if (resp && resp.POWER) {
-        // ON = Down = Open (100)
-        // OFF = Up = Closed (0)
-        const isOpen = resp.POWER === 'ON';
-        this.currentPosition = isOpen ? 100 : 0;
-        this.targetPosition = this.currentPosition;
-        this.positionState = this.Characteristic.PositionState.STOPPED;
+      const resp = await this._callApi('/cm?cmnd=Status%2010');
 
-        this.service.updateCharacteristic(this.Characteristic.CurrentPosition, this.currentPosition);
-        this.service.updateCharacteristic(this.Characteristic.TargetPosition, this.targetPosition);
-        this.service.updateCharacteristic(this.Characteristic.PositionState, this.positionState);
-        this.log.debug(`Initial state synced from device: POWER=${resp.POWER}, Position=${this.currentPosition}`);
+      if (resp && resp.StatusSNS && resp.StatusSNS.TuyaSNS && resp.StatusSNS.TuyaSNS[this.tuyaHomeKey] === this.tuyaHomeValue) {
+        // Hardware reports it is fully closed (home)
+        this.currentPosition = 0;
+      } else {
+        // Otherwise assume it is currently deployed / deployed partially
+        this.currentPosition = 100;
       }
+
+      this.targetPosition = this.currentPosition;
+      this.positionState = this.Characteristic.PositionState.STOPPED;
+
+      this.service.updateCharacteristic(this.Characteristic.CurrentPosition, this.currentPosition);
+      this.service.updateCharacteristic(this.Characteristic.TargetPosition, this.targetPosition);
+      this.service.updateCharacteristic(this.Characteristic.PositionState, this.positionState);
+      this.log.debug(`Initial state synced from device payload, Position=${this.currentPosition}`);
     } catch (err) {
       this.log.error('Failed to sync initial state from device:', err.message);
     }
@@ -95,8 +101,7 @@ class TasmotaTVMount {
   }
 
   /**
-   * Translates an arbitrary TargetPosition from Homebridge sliding the bar
-   * into a binary ON/OFF target, and invokes the movement simulation.
+   * Maps UI target values to binary commands and begins traversal.
    */
   async handleTargetPositionSet(value) {
     if (!this.ip) throw new this.api.hap.HapStatusError(this.api.hap.HAPStatus.RESOURCE_DOES_NOT_EXIST);
@@ -109,10 +114,20 @@ class TasmotaTVMount {
       return;
     }
 
-    const command = desiredTarget === 100 ? 'Power%20ON' : 'Power%20OFF';
+    const command = desiredTarget === 100 ? this.openCommand : this.closeCommand;
+    const encodedCommand = encodeURI(command);
+    const isTuyaSend = command.toLowerCase().includes('tuyasend');
+    const isCurrentlyMoving = this.positionState !== this.Characteristic.PositionState.STOPPED || this.movementTimer != null;
 
     try {
-      await this._callApi(`/cm?cmnd=${command}`);
+      if (isTuyaSend && isCurrentlyMoving && !this.binaryMode) {
+        // Double-fire TuyaSend commands during active travel: first to stop, second to engage new direction
+        await this._callApi(`/cm?cmnd=${encodedCommand}`);
+        await new Promise(resolve => setTimeout(resolve, 200));
+        await this._callApi(`/cm?cmnd=${encodedCommand}`);
+      } else {
+        await this._callApi(`/cm?cmnd=${encodedCommand}`);
+      }
     } catch (err) {
       this.log.error(`API request failed: ${err.message}`);
       throw new this.api.hap.HapStatusError(this.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
@@ -121,7 +136,6 @@ class TasmotaTVMount {
     this.targetPosition = desiredTarget;
 
     if (this.binaryMode) {
-      // In binary mode, we skip simulation and snap the UI instantly
       if (this.movementTimer) {
         clearInterval(this.movementTimer);
         this.movementTimer = null;
@@ -150,7 +164,7 @@ class TasmotaTVMount {
   }
 
   /**
-   * Tracks simulated position over time using travelDuration.
+   * Simulates position travel over time.
    */
   _startMovementSimulation() {
     if (this.movementTimer) {
@@ -158,42 +172,61 @@ class TasmotaTVMount {
       this.movementTimer = null;
     }
 
-    this.movementTimer = setInterval(() => {
-      const elapsed = Date.now() - this.movementStartTime;
+    const startTime = Date.now();
+    this.startPosition = this.currentPosition;
+    let pollCounter = 0;
+
+    this.movementTimer = setInterval(async () => {
+      const elapsed = Date.now() - startTime;
+      pollCounter++;
+
+      // Every ~2 seconds (4th tick), poll Status 10 for hardware home verification
+      if (pollCounter % 4 === 0 && this.positionState === this.Characteristic.PositionState.DECREASING) {
+        try {
+          const statusResp = await this._callApi('/cm?cmnd=Status%2010');
+          if (statusResp && statusResp.StatusSNS && statusResp.StatusSNS.TuyaSNS) {
+            if (statusResp.StatusSNS.TuyaSNS[this.tuyaHomeKey] === this.tuyaHomeValue) {
+              // Hardware confirmed it reached fully up (Home)
+              clearInterval(this.movementTimer);
+              this.movementTimer = null;
+              this.currentPosition = 0;
+              this.positionState = this.Characteristic.PositionState.STOPPED;
+              this.service.updateCharacteristic(this.Characteristic.CurrentPosition, this.currentPosition);
+              this.service.updateCharacteristic(this.Characteristic.PositionState, this.positionState);
+              return;
+            }
+          }
+        } catch (err) {
+          this.log.debug(`Status 10 poll failed: ${err.message}`);
+        }
+      }
 
       if (elapsed >= this.travelDuration) {
         // We reached the destination
         clearInterval(this.movementTimer);
         this.movementTimer = null;
-
         this.currentPosition = this.targetPosition;
         this.positionState = this.Characteristic.PositionState.STOPPED;
-
-        this.service.updateCharacteristic(this.Characteristic.CurrentPosition, this.currentPosition);
-        this.service.updateCharacteristic(this.Characteristic.PositionState, this.positionState);
-        this.log.debug(`Travel complete. Current position snapped to ${this.currentPosition}.`);
       } else {
         // Interpolate current position
         const progressRaw = elapsed / this.travelDuration; // 0.0 to 1.0
         // constrain locally just in case setInterval hicups right at the edge
-        const progress = Math.max(0, Math.min(1, progressRaw));
+        const progress = Math.min(Math.max(progressRaw, 0), 1); 
 
-        let currentSimulated;
         if (this.targetPosition > this.startPosition) { // opening
-          currentSimulated = this.startPosition + Math.round((100 - this.startPosition) * progress);
+          this.currentPosition = Math.round(this.startPosition + ((100 - this.startPosition) * progress));
         } else { // closing
-          currentSimulated = this.startPosition - Math.round(this.startPosition * progress);
+          this.currentPosition = Math.round(this.startPosition - (this.startPosition * progress));
         }
-
-        this.currentPosition = currentSimulated;
-        this.service.updateCharacteristic(this.Characteristic.CurrentPosition, this.currentPosition);
       }
+
+      this.service.updateCharacteristic(this.Characteristic.CurrentPosition, this.currentPosition);
+      this.service.updateCharacteristic(this.Characteristic.PositionState, this.positionState);
     }, 500); // UI poll at twice a second
   }
 
   /**
-   * Internal HTTP API wrapper for Tasmota with simple 1-retry logic
-   * if the initial request fails. Resolves with parsed JSON.
+   * Internal HTTP API wrapper with a single retry.
    */
   async _callApi(path, retryCount = 0) {
     return new Promise((resolve, reject) => {
